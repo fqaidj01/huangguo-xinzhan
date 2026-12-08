@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://fqaidj01.github.io/huangguo-xinzhan/sitemap.xml
