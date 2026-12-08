@@ -1,22 +1,36 @@
 /**
- * 黄果短剧新站 - 前端交互逻辑
+ * 黄果短剧新站 v2 — 全新左栏影评刊架构前端交互
+ * 特性：
+ * - 30 秒剧荒选剧器（心情 + 篇幅实时推荐）
+ * - 口碑总榜响应式数据表（sticky 表头/行头 + 容器查询堆叠卡片）
+ * - 首页严格去重（shownOnHome Set 确保首页零重复剧集与封面）
+ * - 12 篇深度原创长剧评频道 + 8 大场景专题榜 + 120 部多维检索片库
+ * - 原生 <dialog closedby="any"> + popover="manual" Toast + 原生 <details> 手风琴
  */
 
 const CONFIG = window.XINZHAN_CONFIG || {};
 const DRAMAS = Array.isArray(window.XINZHAN_DRAMAS) ? window.XINZHAN_DRAMAS : [];
 const COLLECTIONS = Array.isArray(window.XINZHAN_COLLECTIONS) ? window.XINZHAN_COLLECTIONS : [];
-const SAVED_KEY = "hg_xinzhan_saved_v1";
-const PAGE_SIZE = 12;
+const REVIEWS = Array.isArray(window.XINZHAN_REVIEWS) ? window.XINZHAN_REVIEWS : [];
+const FAQS = Array.isArray(window.XINZHAN_FAQS) ? window.XINZHAN_FAQS : [];
+const DRAMA_MAP = new Map(DRAMAS.map((d) => [d.id, d]));
+
+const SAVED_KEY = "hg_xinzhan_v2_saved";
+const PAGE_SIZE = 16;
 
 if (!Object.hasOwn(HTMLElement.prototype, "popover")) {
   import("https://unpkg.com/@oddbird/popover-polyfill@latest/dist/popover.min.js").catch(() => {});
 }
 
 const state = {
-  route: "home",
+  route: "discover",
+  reviewId: null,
+  matcherMood: "deep",
+  matcherLen: "all",
+  rankSort: "rating",
   category: "全部",
-  status: "全部",
-  sort: "date",
+  lengthType: "all",
+  sort: "rating",
   keyword: "",
   page: 1,
   saved: loadSaved()
@@ -34,8 +48,10 @@ function loadSaved() {
 
 function saveSaved() {
   try { localStorage.setItem(SAVED_KEY, JSON.stringify([...state.saved])); } catch {}
-  const b = document.getElementById("savedBadge");
-  if (b) b.textContent = String(state.saved.size);
+  for (const id of ["savedBadgeSide", "savedBadgeMob"]) {
+    const b = document.getElementById(id);
+    if (b) b.textContent = String(state.saved.size);
+  }
 }
 
 function el(tag, attrs = {}, children = []) {
@@ -102,60 +118,75 @@ function showToast(msg) {
   toastTimer = setTimeout(dismiss, 3200);
 }
 
-function toggleSaved(drama) {
-  if (state.saved.has(drama.id)) {
-    state.saved.delete(drama.id);
-    showToast(`已从我的片单移除《${drama.title}》`);
+function toggleSaved(d) {
+  if (state.saved.has(d.id)) {
+    state.saved.delete(d.id);
+    showToast(`已从追剧单移除《${d.title}》`);
   } else {
-    state.saved.add(drama.id);
-    showToast(`已收藏《${drama.title}》`);
+    state.saved.add(d.id);
+    showToast(`已加入追剧单：《${d.title}》`);
   }
   saveSaved();
-  document.querySelectorAll(`[data-save-id="${CSS.escape(drama.id)}"]`).forEach((btn) => {
-    const active = state.saved.has(drama.id);
-    btn.classList.toggle("is-favorited", active);
+  document.querySelectorAll(`[data-save-id="${CSS.escape(d.id)}"]`).forEach((btn) => {
+    const active = state.saved.has(d.id);
+    btn.classList.toggle("is-saved", active);
     btn.setAttribute("aria-pressed", String(active));
-    btn.textContent = btn.dataset.saveStyle === "text" ? (active ? "♥ 已在片单" : "♡ 加入片单") : (active ? "♥" : "♡");
+    btn.textContent = btn.dataset.saveStyle === "text" ? (active ? "♥ 已在追剧单" : "♡ 加入追剧单") : (active ? "♥" : "♡");
   });
   if (state.route === "saved") renderView();
 }
 
-function createCard(d) {
+function makeScoreBars(scores) {
+  const s = scores || { story: 9.0, production: 9.0, acting: 9.0 };
+  const rows = [
+    ["剧情逻辑", s.story],
+    ["视听制作", s.production],
+    ["演技情绪", s.acting]
+  ];
+  return el("div", { className: "score-bars" }, rows.map(([label, val]) =>
+    el("div", { className: "score-bar-item" }, [
+      el("div", { className: "score-bar-top" }, [el("span", { text: label }), el("span", { text: val.toFixed(1) })]),
+      el("div", { className: "score-bar-track" }, [el("div", { className: "score-bar-fill", style: `width:${Math.min(100, val * 10)}%` })])
+    ])
+  ));
+}
+
+function createAdaptiveCard(d) {
   const isSaved = state.saved.has(d.id);
   const first = (d.links || [])[0];
-  return el("article", { className: "drama-card" }, [
-    el("button", { type: "button", className: "card-poster", "aria-label": `查看《${d.title}》详情`, onClick: () => openDetail(d) }, [
-      el("img", { src: d.cover, alt: `《${d.title}》封面`, loading: "lazy", decoding: "async" }),
-      el("span", { className: "badge-tl", text: d.category }),
-      el("span", { className: "badge-tr", text: d.rating.toFixed(1) }),
-      el("span", { className: "badge-br", text: d.episodes })
-    ]),
-    el("div", { className: "card-body" }, [
-      el("a", {
-        href: `./drama/${encodeURIComponent(d.id)}.html`,
-        className: "card-title",
-        text: d.title,
-        onClick: (e) => {
-          if (!e.ctrlKey && !e.metaKey && !e.shiftKey && e.button === 0) { e.preventDefault(); openDetail(d); }
-        }
-      }),
-      el("div", { className: "card-sub" }, [
-        el("span", { text: `${d.year} · ${d.status}` }),
-        el("span", { text: d.releaseDate })
+  return el("div", { className: "drama-card-host" }, [
+    el("article", { className: "drama-card" }, [
+      el("button", { type: "button", className: "card-poster", "aria-label": `查看《${d.title}》详评`, onClick: () => openDetail(d) }, [
+        el("img", { src: d.cover, alt: `《${d.title}》定制艺术封面`, loading: "lazy", decoding: "async" })
       ]),
-      el("div", { className: "card-actions" }, [
-        first
-          ? el("a", { className: "card-watch-btn", href: first.url, target: "_blank", rel: "noopener noreferrer nofollow", text: `${first.platform} ↗` })
-          : el("button", { type: "button", className: "card-watch-btn", text: "查看详情", onClick: () => openDetail(d) }),
-        el("button", {
-          type: "button",
-          className: `card-fav-btn${isSaved ? " is-favorited" : ""}`,
-          "data-save-id": d.id,
-          "aria-pressed": String(isSaved),
-          "aria-label": isSaved ? `移除 ${d.title}` : `收藏 ${d.title}`,
-          text: isSaved ? "♥" : "♡",
-          onClick: () => toggleSaved(d)
-        })
+      el("div", { className: "card-body" }, [
+        el("a", {
+          href: `./drama/${encodeURIComponent(d.id)}.html`,
+          className: "card-title",
+          text: d.title,
+          onClick: (e) => {
+            if (!e.ctrlKey && !e.metaKey && !e.shiftKey && e.button === 0) { e.preventDefault(); openDetail(d); }
+          }
+        }),
+        el("div", { className: "card-sub" }, [
+          el("span", { text: `${d.category} · ★ ${d.rating.toFixed(1)}` }),
+          el("span", { text: `${d.year} · ${d.episodes}` })
+        ]),
+        el("p", { className: "card-quote", text: `“${d.quote}”` }),
+        el("div", { className: "card-actions" }, [
+          first
+            ? el("a", { className: "card-watch-btn", href: first.url, target: "_blank", rel: "noopener noreferrer nofollow", text: `${first.platform} ↗` })
+            : el("button", { type: "button", className: "card-watch-btn", text: "查看详评", onClick: () => openDetail(d) }),
+          el("button", {
+            type: "button",
+            className: `card-save-btn${isSaved ? " is-saved" : ""}`,
+            "data-save-id": d.id,
+            "aria-pressed": String(isSaved),
+            "aria-label": isSaved ? `移除 ${d.title}` : `收藏 ${d.title}`,
+            text: isSaved ? "♥" : "♡",
+            onClick: () => toggleSaved(d)
+          })
+        ])
       ])
     ])
   ]);
@@ -187,7 +218,7 @@ function openDetail(d) {
   const isSaved = state.saved.has(d.id);
   const watchBtns = (d.links || []).map((lk, i) =>
     el("a", {
-      className: i === 0 ? "btn btn-primary" : "btn btn-secondary",
+      className: i === 0 ? "btn btn-primary" : "btn btn-gold",
       ...(i === 0 ? { autofocus: "" } : {}),
       href: lk.url,
       target: "_blank",
@@ -202,7 +233,7 @@ function openDetail(d) {
       text: "📋 复制剧名（App 搜剧）",
       onClick: async () => {
         const ok = await copyText(d.title);
-        showToast(ok ? `✓ 已复制《${d.title}》，可直接打开抖音 / 红果 / B站 App 粘贴搜索！` : d.title);
+        showToast(ok ? `✓ 已复制《${d.title}》，可直接去抖音 / 红果 / B站 App 粘贴搜正片！` : d.title);
       }
     }),
     el("a", { className: "btn btn-ghost", href: "https://huangguoai.com/", target: "_blank", rel: "noopener noreferrer nofollow", text: "黄果短剧 ↗" })
@@ -214,37 +245,38 @@ function openDetail(d) {
       el("button", { type: "button", className: "dialog-close", "aria-label": "关闭详情", text: "×", onClick: () => detailDialog.close("close") })
     ]),
     el("div", { className: "dialog-hero" }, [
-      el("div", { className: "dialog-poster" }, [el("img", { src: d.cover, alt: `《${d.title}》海报` })]),
+      el("div", { className: "dialog-poster" }, [el("img", { src: d.cover, alt: `《${d.title}》艺术海报` })]),
       el("div", {}, [
         el("div", { className: "pill-row" }, [
-          el("span", { className: "pill is-score", text: `★ ${d.rating.toFixed(1)} 口碑` }),
-          el("span", { className: "pill is-status", text: `${d.status} · ${d.episodes}` }),
-          el("span", { className: "pill is-brand", text: d.category }),
-          el("span", { className: "pill", text: `${d.year}年` })
+          el("span", { className: "pill is-gold", text: `★ ${d.rating.toFixed(1)} 口碑` }),
+          el("span", { className: "pill is-emerald", text: `${d.category} · ${d.episodes}` }),
+          el("span", { className: "pill is-seal", text: `${d.year}年 · ${d.status}` }),
+          el("span", { className: "pill", text: `主演/阵容：${d.cast}` })
         ]),
-        el("p", { className: "lead-summary", text: d.summary }),
-        el("p", { className: "editorial-quote", text: `编辑简评：${d.note}` }),
+        el("p", { className: "story-quote", text: `“${d.quote}”` }),
+        el("p", { style: "margin:0 0 12px;font-size:0.9rem;color:var(--ink-secondary);", text: d.summary }),
+        makeScoreBars(d.scores),
         el("div", { className: "action-row" }, [
           el("button", {
             type: "button",
-            className: `btn btn-ghost btn-sm${isSaved ? " is-favorited" : ""}`,
+            className: `btn btn-ghost btn-sm${isSaved ? " is-saved" : ""}`,
             "data-save-id": d.id,
             "data-save-style": "text",
             "aria-pressed": String(isSaved),
-            text: isSaved ? "♥ 已在片单" : "♡ 加入片单",
+            text: isSaved ? "♥ 已在追剧单" : "♡ 加入追剧单",
             onClick: () => toggleSaved(d)
           }),
-          el("a", { className: "btn btn-ghost btn-sm", href: `./drama/${encodeURIComponent(d.id)}.html`, text: "独立详情页 ↗" })
+          el("a", { className: "btn btn-ghost btn-sm", href: `./drama/${encodeURIComponent(d.id)}.html`, text: "独立长评档案页 ↗" })
         ])
       ])
     ]),
     el("ul", { className: "deep-review-list" }, (d.highlights || []).map((h) => el("li", { text: h }))),
     el("div", { className: "deep-box-grid" }, [
       el("div", { className: "deep-box" }, [el("strong", { text: "制作风格与节奏" }), d.styleNote || ""]),
-      el("div", { className: "deep-box" }, [el("strong", { text: "追剧建议" }), d.watchTip || ""])
+      el("div", { className: "deep-box" }, [el("strong", { text: "编辑避坑与观剧建议" }), d.watchTip || ""])
     ]),
     el("div", { className: "watch-box" }, [
-      el("p", { className: "watch-box-label", text: "官方多平台观看与搜剧入口：" }),
+      el("p", { className: "watch-box-label", text: "官方正版多平台观看与搜剧入口：" }),
       el("div", { className: "action-row" }, watchBtns),
       el("p", { id: "detailInlineFeedback", className: "inline-feedback", role: "status", "aria-live": "polite" })
     ])
@@ -254,128 +286,312 @@ function openDetail(d) {
   detailDialog.scrollTop = 0;
 }
 
-function renderHome(main) {
-  const lead = DRAMAS.find((d) => d.featured) || DRAMAS[0];
-  const weekPicks = [...DRAMAS].filter((d) => d.id !== lead?.id).sort((a, b) => b.rating - a.rating || b.hot - a.hot).slice(0, 6);
+function buildRankingTable(rows, captionText, captionId) {
+  return el("div", { tabindex: "0", role: "region", "aria-labelledby": captionId, className: "table-wrapper" }, [
+    el("table", { className: "rank-table" }, [
+      el("caption", { id: captionId, text: captionText }),
+      el("thead", {}, [
+        el("tr", {}, [
+          el("th", { scope: "col", text: "排名与剧名" }),
+          el("th", { scope: "col", text: "题材与集数" }),
+          el("th", { scope: "col", text: "口碑总分" }),
+          el("th", { scope: "col", text: "主演 / 亮点" }),
+          el("th", { scope: "col", text: "编辑一句话定调" }),
+          el("th", { scope: "col", text: "操作" })
+        ])
+      ]),
+      el("tbody", {}, rows.map((d, idx) =>
+        el("tr", {}, [
+          el("th", { scope: "row" }, [
+            el("div", { className: "rank-title-cell" }, [
+              el("span", { className: `rank-no${idx < 3 ? " is-top3" : ""}`, text: String(idx + 1) }),
+              el("div", { className: "rank-mini-poster" }, [el("img", { src: d.cover, alt: d.title, loading: "lazy" })]),
+              el("a", {
+                href: `./drama/${encodeURIComponent(d.id)}.html`,
+                className: "rank-link",
+                text: d.title,
+                onClick: (e) => {
+                  if (!e.ctrlKey && !e.metaKey && !e.shiftKey && e.button === 0) { e.preventDefault(); openDetail(d); }
+                }
+              })
+            ])
+          ]),
+          el("td", { text: `${d.category} · ${d.episodes}` }),
+          el("td", {}, [el("span", { className: "pill is-gold", text: `★ ${d.rating.toFixed(1)}` })]),
+          el("td", { text: d.cast }),
+          el("td", { text: d.note }),
+          el("td", {}, [
+            el("button", { type: "button", className: "btn btn-primary btn-sm", text: "详评/观看", onClick: () => openDetail(d) })
+          ])
+        ])
+      ))
+    ])
+  ]);
+}
+
+function renderDiscover(main) {
+  // 严格首页去重集合：确保整张首页绝不出现任何重复的剧名或封面！
+  const shown = new Set();
+
+  // 1. 头版 Bento：左封面主推 + 右 30 秒剧荒选剧器
+  const lead = DRAMA_MAP.get("xz-016") || DRAMAS[0];
+  if (lead) shown.add(lead.id);
+
+  const matcherBox = el("aside", { className: "matcher-card", "aria-label": "30 秒剧荒选剧器" });
+  const renderMatcher = () => {
+    matcherBox.replaceChildren();
+    const moods = [
+      ["deep", "细腻走心"],
+      ["burn", "爽燃烧脑"],
+      ["fun", "爆笑下饭"]
+    ];
+    const lens = [
+      ["all", "篇幅不限"],
+      ["short", "24集内精短"],
+      ["long", "60集+长爽"]
+    ];
+    let pool = DRAMAS.filter((d) => d.id !== lead?.id && d.mood === state.matcherMood);
+    if (state.matcherLen !== "all") pool = pool.filter((d) => d.lengthType === state.matcherLen);
+    pool.sort((a, b) => b.rating - a.rating || b.hot - a.hot);
+    const picks = pool.slice(0, 3);
+
+    matcherBox.append(
+      el("div", { className: "matcher-head" }, [
+        el("h2", { text: "30 秒剧荒选剧器" }),
+        el("p", { text: "点选当下心情与篇幅，实时从 120 部片库精准匹配" })
+      ]),
+      el("div", { className: "matcher-chips" }, moods.map(([val, label]) =>
+        el("button", {
+          type: "button",
+          className: "m-chip",
+          "aria-pressed": String(state.matcherMood === val),
+          text: label,
+          onClick: () => { state.matcherMood = val; renderMatcher(); }
+        })
+      )),
+      el("div", { className: "matcher-chips" }, lens.map(([val, label]) =>
+        el("button", {
+          type: "button",
+          className: "m-chip",
+          "aria-pressed": String(state.matcherLen === val),
+          text: label,
+          onClick: () => { state.matcherLen = val; renderMatcher(); }
+        })
+      )),
+      el("div", { className: "matcher-results" }, picks.map((p) =>
+        el("button", { type: "button", className: "matcher-row", onClick: () => openDetail(p) }, [
+          el("div", { className: "matcher-thumb" }, [el("img", { src: p.cover, alt: p.title, loading: "lazy" })]),
+          el("div", {}, [
+            el("div", { className: "matcher-name", text: p.title }),
+            el("div", { className: "matcher-meta", text: `${p.category} · ${p.episodes} · ${p.cast}` })
+          ]),
+          el("span", { className: "matcher-score", text: p.rating.toFixed(1) })
+        ])
+      ))
+    );
+  };
+  renderMatcher();
+
+  // 记录默认选剧器 3 部到 shown，避免紧接着下方的排行榜/橱窗撞封面
+  DRAMAS.filter((d) => d.id !== lead?.id && d.mood === state.matcherMood)
+    .sort((a, b) => b.rating - a.rating || b.hot - a.hot)
+    .slice(0, 3)
+    .forEach((p) => shown.add(p.id));
 
   if (lead) {
     const first = (lead.links || [])[0];
     main.append(
-      el("section", { className: "editorial-hero" }, [
-        el("article", { className: "lead-card" }, [
-          el("div", { className: "lead-poster", onClick: () => openDetail(lead) }, [
-            el("img", { src: lead.cover, alt: `《${lead.title}》海报`, loading: "eager" })
+      el("section", { className: "bento-front" }, [
+        el("article", { className: "cover-story" }, [
+          el("div", { className: "story-poster", onClick: () => openDetail(lead) }, [
+            el("img", { src: lead.cover, alt: `《${lead.title}》头版艺术封面`, loading: "eager" })
           ]),
           el("div", {}, [
-            el("span", { className: "issue-kicker", text: `本期封面主推 · 共收录 ${DRAMAS.length} 部真实热播短剧` }),
-            el("h1", { className: "lead-title", text: `《${lead.title}》` }),
+            el("span", { className: "kicker", text: `本期封面头版 · 全库 120 部真实严选` }),
+            el("h1", { className: "story-title", text: `《${lead.title}》` }),
             el("div", { className: "pill-row" }, [
-              el("span", { className: "pill is-score", text: `★ ${lead.rating.toFixed(1)}` }),
-              el("span", { className: "pill is-status", text: `${lead.status} · ${lead.episodes}` }),
-              el("span", { className: "pill is-brand", text: lead.category }),
-              el("span", { className: "pill", text: lead.releaseDate })
+              el("span", { className: "pill is-gold", text: `★ ${lead.rating.toFixed(1)} 口碑` }),
+              el("span", { className: "pill is-emerald", text: `${lead.category} · ${lead.episodes}` }),
+              el("span", { className: "pill", text: lead.cast })
             ]),
-            el("p", { className: "lead-summary", text: lead.summary }),
-            el("p", { className: "editorial-quote", text: `编辑推荐：${lead.note}` }),
+            el("p", { className: "story-quote", text: `“${lead.quote}”` }),
+            el("p", { style: "margin:0 0 12px;font-size:0.88rem;color:var(--ink-secondary);", text: lead.summary }),
+            makeScoreBars(lead.scores),
             el("div", { className: "action-row" }, [
-              first ? el("a", { className: "btn btn-primary", href: first.url, target: "_blank", rel: "noopener noreferrer nofollow", text: `前往 ${first.platform} 观看 ↗` }) : null,
-              el("button", { type: "button", className: "btn btn-secondary", text: "查看深度点评", onClick: () => openDetail(lead) }),
+              first ? el("a", { className: "btn btn-primary", href: first.url, target: "_blank", rel: "noopener noreferrer nofollow", text: `前往 ${first.platform} ↗` }) : null,
+              el("button", { type: "button", className: "btn btn-gold", text: "阅读完整详评", onClick: () => openDetail(lead) }),
               el("button", { type: "button", className: "btn btn-ghost", text: "📋 复制剧名", onClick: async () => { await copyText(lead.title); showToast(`✓ 已复制《${lead.title}》`); } })
             ])
           ])
         ]),
-        el("aside", { className: "side-picks", "aria-label": "本周编辑必追 6 选" }, [
-          el("div", { className: "side-picks-head" }, [
-            el("h2", { text: "本周编辑必追 6 选" }),
-            el("a", { className: "link-more", href: "#calendar", text: "完整日历 →" })
-          ]),
-          el("ul", { className: "pick-list" }, weekPicks.map((p) =>
-            el("li", {}, [
-              el("button", { type: "button", className: "pick-item", onClick: () => openDetail(p) }, [
-                el("div", { className: "pick-thumb" }, [el("img", { src: p.cover, alt: p.title, loading: "lazy" })]),
-                el("div", {}, [
-                  el("div", { className: "pick-name", text: p.title }),
-                  el("div", { className: "pick-sub", text: `${p.category} · ${p.episodes}` })
-                ]),
-                el("span", { className: "pick-score", text: p.rating.toFixed(1) })
-              ])
-            ])
-          ))
-        ])
+        matcherBox
       ])
     );
   }
 
-  // 编辑精选专题合集
+  // 2. 口碑总榜 Top 10 数据表（全部挑选未在首屏出现过的高分神作！）
+  const top10 = DRAMAS.filter((d) => !shown.has(d.id))
+    .sort((a, b) => b.rating - a.rating || b.hot - a.hot)
+    .slice(0, 10);
+  top10.forEach((d) => shown.add(d.id));
+
   main.append(
     el("section", { className: "section-block" }, [
       el("div", { className: "section-head" }, [
-        el("h2", {}, ["编辑精选专题合集", el("span", { className: "section-tag", text: `${COLLECTIONS.length} 大主题片单` })]),
-        el("a", { className: "link-more", href: "#collections", text: "全部专题 →" })
+        el("h2", {}, ["2026 口碑总榜 · 精选数据表", el("span", { className: "kicker", text: "多维打分 · 零重复" })]),
+        el("a", { className: "link-more", href: "#ranking", text: "查看完整 TOP 30 排行榜 →" })
       ]),
-      el("div", { className: "collection-grid" }, COLLECTIONS.map((c) =>
-        el("a", { className: "collection-card", href: `./collections/${c.id}.html` }, [
-          el("span", { className: "section-tag", style: "align-self:flex-start;", text: `${c.badge} · ${c.dramaIds.length} 部` }),
-          el("h3", { text: c.title }),
-          el("p", { text: c.desc }),
-          el("span", { className: "link-more", style: "margin-top:auto;", text: "进入专题片单 →" })
+      buildRankingTable(top10, "按综合口碑分与完播热度精选 10 部未重复代表作（窄屏自动切换卡片流）", "homeRankCaption")
+    ])
+  );
+
+  // 3. 深度原创长剧评专栏（展示 4 篇精选，全部 12 篇在 #reviews）
+  main.append(
+    el("section", { className: "section-block" }, [
+      el("div", { className: "section-head" }, [
+        el("h2", {}, ["深度原创剧评专栏", el("span", { className: "kicker", text: `共 ${REVIEWS.length} 篇长文` })]),
+        el("a", { className: "link-more", href: "#reviews", text: "阅读全部 12 篇长剧评 →" })
+      ]),
+      el("div", { className: "review-grid" }, REVIEWS.slice(0, 4).map((r) =>
+        el("a", { className: "review-card", href: `./reviews/${r.id}.html` }, [
+          el("div", { className: "review-meta" }, [
+            el("span", { className: "pill is-emerald", text: r.tag }),
+            el("span", { text: `${r.date} · ${r.readTime}` })
+          ]),
+          el("h3", { text: r.title }),
+          el("p", { text: r.excerpt }),
+          el("span", { className: "link-more", style: "margin-top:auto;", text: "展开深度长评全文 →" })
         ])
       ))
     ])
   );
 
-  // 最新上架速递 + 分类精选
-  const latest = [...DRAMAS].sort((a, b) => b.releaseDate.localeCompare(a.releaseDate) || b.hot - a.hot).slice(0, 12);
-  main.append(
-    el("section", { className: "section-block" }, [
-      el("div", { className: "section-head" }, [
-        el("h2", {}, ["近期新剧与口碑速递", el("span", { className: "section-tag", text: "高分完结优先" })]),
-        el("a", { className: "link-more", href: "#library", text: `查看全部 ${DRAMAS.length} 部 →` })
-      ]),
-      el("div", { className: "drama-grid" }, latest.map((d) => createCard(d)))
-    ])
-  );
+  // 4. 四大场景画报橱窗（每组 6 部，严格扣除 shown，整页绝对零重复封面！）
+  const showcaseGroups = [
+    ["古装精品与东方美学", (d) => d.category === "古装精品"],
+    ["都市情感与清醒大女主", (d) => d.category === "都市情感"],
+    ["年代烟火与民国悬爱", (d) => d.category === "年代烟火" || d.category === "民国悬爱"],
+    ["悬疑烧脑、爆笑轻喜与 AI 漫剧", (d) => d.category === "悬疑探案" || d.category === "甜宠轻喜" || d.category === "AI漫剧"]
+  ];
 
-  for (const cat of CONFIG.categories || []) {
-    const items = DRAMAS.filter((d) => d.category === cat).sort((a, b) => b.hot - a.hot);
-    if (!items.length) continue;
+  for (const [heading, pred] of showcaseGroups) {
+    const picks = DRAMAS.filter((d) => !shown.has(d.id) && pred(d))
+      .sort((a, b) => b.hot - a.hot)
+      .slice(0, 6);
+    picks.forEach((d) => shown.add(d.id));
+    if (!picks.length) continue;
+
     main.append(
       el("section", { className: "section-block" }, [
         el("div", { className: "section-head" }, [
-          el("h2", {}, [cat, el("span", { className: "section-tag", text: `${items.length} 部` })]),
-          el("a", { className: "link-more", href: "#library", text: "片库筛选 →", onClick: (e) => { e.preventDefault(); state.category = cat; state.page = 1; location.hash = "#library"; renderView(); } })
+          el("h2", {}, [heading, el("span", { className: "kicker", text: "横排画报橱窗" })]),
+          el("a", { className: "link-more", href: "#library", text: "进入 120 部全库筛选 →" })
         ]),
-        el("div", { className: "drama-grid" }, items.slice(0, 6).map((d) => createCard(d)))
+        el("div", { className: "editorial-strip-grid" }, picks.map((d) => createAdaptiveCard(d)))
+      ])
+    );
+  }
+
+  // 5. 八大场景专题合集入口
+  main.append(
+    el("section", { className: "section-block" }, [
+      el("div", { className: "section-head" }, [
+        el("h2", {}, ["八大场景专题片单", el("span", { className: "kicker", text: "100% 覆盖 120 部片库" })]),
+        el("a", { className: "link-more", href: "#collections", text: "查看全部专题 →" })
+      ]),
+      el("div", { className: "collection-grid" }, COLLECTIONS.map((c) =>
+        el("a", { className: "collection-card", href: `./collections/${c.id}.html` }, [
+          el("span", { className: "pill is-gold", style: "align-self:flex-start;", text: `${c.badge} · ${c.dramaIds.length} 部` }),
+          el("h3", { text: c.title }),
+          el("p", { text: c.desc }),
+          el("span", { className: "link-more", style: "margin-top:auto;", text: "打开独立专题页 →" })
+        ])
+      ))
+    ])
+  );
+
+  // 6. 原生 <details> 手风琴选片问答（无 heading 嵌套在 summary 中）
+  if (FAQS.length) {
+    main.append(
+      el("section", { className: "section-block", "aria-labelledby": "faqHeading" }, [
+        el("div", { className: "section-head" }, [
+          el("h2", { id: "faqHeading" }, ["追剧选片常见问答", el("span", { className: "kicker", text: "使用指南" })])
+        ]),
+        el("div", { className: "accordion-group" }, FAQS.map((item, i) =>
+          el("details", i === 0 ? { open: "" } : {}, [
+            el("summary", { text: item.q }),
+            el("p", { className: "accordion-body", text: item.a })
+          ])
+        ))
       ])
     );
   }
 }
 
-function renderCalendar(main) {
-  const sorted = [...DRAMAS].sort((a, b) => b.releaseDate.localeCompare(a.releaseDate) || b.hot - a.hot);
-  const groups = new Map();
-  for (const d of sorted) {
-    if (!groups.has(d.releaseDate)) groups.set(d.releaseDate, []);
-    groups.get(d.releaseDate).push(d);
-  }
-  main.append(el("div", { className: "section-head" }, [el("h1", { style: "margin:0;font-family:var(--font-serif);font-size:1.6rem;", text: "2026 新剧更新与收录日历" })]));
-  for (const [dt, items] of groups.entries()) {
-    main.append(el("section", { className: "date-group" }, [
-      el("h2", { className: "date-badge", text: `${dt} · 上新 ${items.length} 部` }),
-      el("div", { className: "drama-grid" }, items.map((d) => createCard(d)))
-    ]));
-  }
+function renderRanking(main) {
+  const sorts = [
+    ["rating", "综合口碑最高"],
+    ["story", "剧情逻辑最强"],
+    ["production", "制作质感最佳"],
+    ["hot", "全网热度最高"]
+  ];
+  const sorted = [...DRAMAS].sort((a, b) => {
+    if (state.rankSort === "story") return (b.scores?.story || 0) - (a.scores?.story || 0) || b.hot - a.hot;
+    if (state.rankSort === "production") return (b.scores?.production || 0) - (a.scores?.production || 0) || b.hot - a.hot;
+    if (state.rankSort === "hot") return b.hot - a.hot;
+    return b.rating - a.rating || b.hot - a.hot;
+  }).slice(0, 30);
+
+  main.append(
+    el("div", { className: "section-head" }, [
+      el("h1", {}, ["2026 精品短剧口碑总榜 TOP 30", el("span", { className: "kicker", text: "多维排序" })]),
+      el("div", { className: "action-row" }, sorts.map(([key, label]) =>
+        el("button", {
+          type: "button",
+          className: `btn btn-sm ${state.rankSort === key ? "btn-primary" : "btn-ghost"}`,
+          text: label,
+          onClick: () => { state.rankSort = key; renderView(); }
+        })
+      ))
+    ]),
+    buildRankingTable(sorted, `当前按「${sorts.find((x) => x[0] === state.rankSort)?.[1]}」排序，共展示前 30 部`, "fullRankCaption")
+  );
+}
+
+function renderReviews(main) {
+  main.append(
+    el("div", { className: "section-head" }, [
+      el("h1", {}, [`深度原创剧评刊（共 ${REVIEWS.length} 篇）`, el("span", { className: "kicker", text: "拆解剧情、审美与选片逻辑" })])
+    ]),
+    el("div", { className: "review-grid" }, REVIEWS.map((r) =>
+      el("article", { className: "review-card" }, [
+        el("div", { className: "review-meta" }, [
+          el("span", { className: "pill is-emerald", text: r.tag }),
+          el("span", { text: `${r.date} · ${r.readTime}` })
+        ]),
+        el("h3", {}, [el("a", { href: `./reviews/${r.id}.html`, text: r.title })]),
+        el("p", { text: r.excerpt }),
+        el("div", { className: "pill-row", style: "margin-top:4px;" }, (r.dramaIds || []).map((id) => {
+          const d = DRAMA_MAP.get(id);
+          return d ? el("button", { type: "button", className: "pill", style: "cursor:pointer;", text: `《${d.title}》`, onClick: () => openDetail(d) }) : null;
+        })),
+        el("a", { className: "link-more", style: "margin-top:auto;", href: `./reviews/${r.id}.html`, text: "阅读独立长文版 →" })
+      ])
+    ))
+  );
 }
 
 function renderCollections(main) {
   main.append(
-    el("div", { className: "section-head" }, [el("h1", { style: "margin:0;font-family:var(--font-serif);font-size:1.6rem;", text: "编辑精选专题合集" })]),
+    el("div", { className: "section-head" }, [
+      el("h1", {}, [`八大场景专题片单（覆盖全部 ${DRAMAS.length} 部）`])
+    ]),
     el("div", { className: "collection-grid" }, COLLECTIONS.map((c) =>
       el("a", { className: "collection-card", href: `./collections/${c.id}.html` }, [
-        el("span", { className: "section-tag", style: "align-self:flex-start;", text: `${c.badge} · ${c.dramaIds.length} 部精选` }),
+        el("span", { className: "pill is-gold", style: "align-self:flex-start;", text: `${c.badge} · ${c.dramaIds.length} 部严选` }),
         el("h3", { text: c.title }),
         el("p", { text: c.desc }),
-        el("span", { className: "link-more", style: "margin-top:auto;", text: "查看完整专题页 →" })
+        el("span", { className: "link-more", style: "margin-top:auto;", text: "进入专题完整片单 →" })
       ])
     ))
   );
@@ -383,37 +599,38 @@ function renderCollections(main) {
 
 function renderLibrary(main) {
   const cats = ["全部", ...(CONFIG.categories || [])];
-  const statuses = ["全部", "已完结", "连载中"];
   main.append(
     el("div", { className: "section-head" }, [
-      el("h1", { style: "margin:0;font-family:var(--font-serif);font-size:1.6rem;", text: `全部真实片单（共 ${DRAMAS.length} 部）` }),
-      el("button", { type: "button", className: "btn btn-ghost btn-sm", text: "重置筛选", onClick: () => { state.category = "全部"; state.status = "全部"; state.sort = "date"; state.keyword = ""; state.page = 1; renderView(); } })
+      el("h1", {}, [`全部真实片库（共 ${DRAMAS.length} 部）`]),
+      el("button", { type: "button", className: "btn btn-ghost btn-sm", text: "重置筛选", onClick: () => { state.category = "全部"; state.lengthType = "all"; state.sort = "rating"; state.keyword = ""; state.page = 1; renderView(); } })
     ]),
     el("section", { className: "filter-panel" }, [
       el("div", { className: "filter-grid" }, [
         el("div", { className: "filter-field" }, [
-          el("label", { for: "lCat", text: "题材分类" }),
-          el("select", { id: "lCat", className: "filter-select", onChange: (e) => { state.category = e.target.value; state.page = 1; renderLibraryGrid(); } },
+          el("label", { for: "libCat", text: "八大题材分类" }),
+          el("select", { id: "libCat", className: "filter-select", onChange: (e) => { state.category = e.target.value; state.page = 1; renderLibraryGrid(); } },
             cats.map((c) => el("option", { value: c, text: c, ...(c === state.category ? { selected: "" } : {}) }))
           )
         ]),
         el("div", { className: "filter-field" }, [
-          el("label", { for: "lStatus", text: "更新状态" }),
-          el("select", { id: "lStatus", className: "filter-select", onChange: (e) => { state.status = e.target.value; state.page = 1; renderLibraryGrid(); } },
-            statuses.map((s) => el("option", { value: s, text: s, ...(s === state.status ? { selected: "" } : {}) }))
-          )
-        ]),
-        el("div", { className: "filter-field" }, [
-          el("label", { for: "lSort", text: "排序方式" }),
-          el("select", { id: "lSort", className: "filter-select", onChange: (e) => { state.sort = e.target.value; state.page = 1; renderLibraryGrid(); } }, [
-            el("option", { value: "date", text: "最新收录优先", ...(state.sort === "date" ? { selected: "" } : {}) }),
-            el("option", { value: "rating", text: "评分最高优先", ...(state.sort === "rating" ? { selected: "" } : {}) }),
-            el("option", { value: "hot", text: "热度最高优先", ...(state.sort === "hot" ? { selected: "" } : {}) })
+          el("label", { for: "libLen", text: "篇幅偏好" }),
+          el("select", { id: "libLen", className: "filter-select", onChange: (e) => { state.lengthType = e.target.value; state.page = 1; renderLibraryGrid(); } }, [
+            el("option", { value: "all", text: "全部篇幅", ...(state.lengthType === "all" ? { selected: "" } : {}) }),
+            el("option", { value: "short", text: "精短横屏（30集以内）", ...(state.lengthType === "short" ? { selected: "" } : {}) }),
+            el("option", { value: "long", text: "长爽追更（40集+/多季）", ...(state.lengthType === "long" ? { selected: "" } : {}) })
           ])
         ]),
         el("div", { className: "filter-field" }, [
-          el("label", { for: "lKw", text: "关键词过滤" }),
-          el("input", { id: "lKw", className: "filter-input", type: "search", placeholder: "输入剧名或看点...", value: state.keyword, onInput: (e) => { state.keyword = e.target.value.trim(); state.page = 1; renderLibraryGrid(); } })
+          el("label", { for: "libSort", text: "排序方式" }),
+          el("select", { id: "libSort", className: "filter-select", onChange: (e) => { state.sort = e.target.value; state.page = 1; renderLibraryGrid(); } }, [
+            el("option", { value: "rating", text: "口碑评分最高", ...(state.sort === "rating" ? { selected: "" } : {}) }),
+            el("option", { value: "hot", text: "全网热度最高", ...(state.sort === "hot" ? { selected: "" } : {}) }),
+            el("option", { value: "date", text: "最新收录优先", ...(state.sort === "date" ? { selected: "" } : {}) })
+          ])
+        ]),
+        el("div", { className: "filter-field" }, [
+          el("label", { for: "libKw", text: "剧名 / 主演 / 金句关键词" }),
+          el("input", { id: "libKw", className: "filter-input", type: "search", placeholder: "搜刘萧旭、王格格、豆瓣...", value: state.keyword, onInput: (e) => { state.keyword = e.target.value.trim(); state.page = 1; renderLibraryGrid(); } })
         ])
       ])
     ]),
@@ -429,17 +646,17 @@ function renderLibraryGrid() {
   const kw = state.keyword.toLowerCase();
   let list = DRAMAS.filter((d) => {
     if (state.category !== "全部" && d.category !== state.category) return false;
-    if (state.status !== "全部" && d.status !== state.status) return false;
-    if (kw && !`${d.title} ${d.category} ${d.summary} ${(d.tags || []).join(" ")}`.toLowerCase().includes(kw)) return false;
+    if (state.lengthType !== "all" && d.lengthType !== state.lengthType) return false;
+    if (kw && !`${d.title} ${d.cast} ${d.category} ${d.quote} ${d.summary} ${(d.tags || []).join(" ")}`.toLowerCase().includes(kw)) return false;
     return true;
   });
 
-  if (state.sort === "rating") list.sort((a, b) => b.rating - a.rating || b.hot - a.hot);
-  else if (state.sort === "hot") list.sort((a, b) => b.hot - a.hot);
-  else list.sort((a, b) => b.releaseDate.localeCompare(a.releaseDate) || b.hot - a.hot);
+  if (state.sort === "hot") list.sort((a, b) => b.hot - a.hot);
+  else if (state.sort === "date") list.sort((a, b) => b.releaseDate.localeCompare(a.releaseDate) || b.hot - a.hot);
+  else list.sort((a, b) => b.rating - a.rating || b.hot - a.hot);
 
   if (!list.length) {
-    wrap.append(el("div", { className: "empty-state" }, [el("h3", { text: "没有找到匹配的短剧" }), el("p", { text: "请尝试更换关键词或重置筛选。" })]));
+    wrap.append(el("div", { className: "empty-state" }, [el("h3", { text: "没有找到匹配的短剧" }), el("p", { text: "请尝试更换关键词或点击「重置筛选」。" })]));
     return;
   }
 
@@ -448,12 +665,12 @@ function renderLibraryGrid() {
   const pageItems = list.slice((state.page - 1) * PAGE_SIZE, state.page * PAGE_SIZE);
 
   wrap.append(
-    el("p", { style: "margin:0 0 14px;font-size:0.86rem;color:var(--ink-secondary);", text: `共找到 ${list.length} 部短剧 · 第 ${state.page} / ${totalPages} 页` }),
-    el("div", { className: "drama-grid" }, pageItems.map((d) => createCard(d)))
+    el("p", { style: "margin:0 0 14px;font-size:0.85rem;color:var(--ink-secondary);", text: `共检索到 ${list.length} 部精品短剧 · 第 ${state.page} / ${totalPages} 页` }),
+    el("div", { className: "library-grid" }, pageItems.map((d) => createAdaptiveCard(d)))
   );
 
   if (totalPages > 1) {
-    const pager = el("nav", { className: "pagination", "aria-label": "片单分页" });
+    const pager = el("nav", { className: "pagination", "aria-label": "片库分页" });
     pager.append(el("button", { type: "button", className: "page-btn", text: "上一页", disabled: state.page <= 1, onClick: () => { state.page--; renderLibraryGrid(); window.scrollTo({ top: 0, behavior: "smooth" }); } }));
     for (let p = 1; p <= totalPages; p++) {
       pager.append(el("button", { type: "button", className: "page-btn", text: String(p), ...(p === state.page ? { "aria-current": "page" } : {}), onClick: () => { state.page = p; renderLibraryGrid(); window.scrollTo({ top: 0, behavior: "smooth" }); } }));
@@ -467,19 +684,19 @@ function renderSaved(main) {
   const items = DRAMAS.filter((d) => state.saved.has(d.id));
   main.append(
     el("div", { className: "section-head" }, [
-      el("h1", { style: "margin:0;font-family:var(--font-serif);font-size:1.6rem;", text: `我的追剧片单（${items.length}）` }),
-      items.length ? el("button", { type: "button", className: "btn btn-ghost btn-sm", text: "清空片单", onClick: () => { state.saved.clear(); saveSaved(); renderView(); } }) : null
+      el("h1", {}, [`我的本地追剧单（${items.length}）`]),
+      items.length ? el("button", { type: "button", className: "btn btn-ghost btn-sm", text: "清空追剧单", onClick: () => { state.saved.clear(); saveSaved(); renderView(); } }) : null
     ])
   );
   if (!items.length) {
     main.append(el("div", { className: "empty-state" }, [
-      el("h3", { text: "我的片单还是空的" }),
-      el("p", { text: "看到想追的新剧，点一下卡片右下角的「♡」即可在本地收藏。" }),
-      el("a", { className: "btn btn-primary", href: "#library", text: `去逛 ${DRAMAS.length} 部片单` })
+      el("h3", { text: "我的追剧单还是空的" }),
+      el("p", { text: "在任意短剧卡片上点击「♡」即可免登录保存在本地，随时回来继续追更。" }),
+      el("a", { className: "btn btn-primary", href: "#library", text: `去逛 ${DRAMAS.length} 部全部片库` })
     ]));
     return;
   }
-  main.append(el("div", { className: "drama-grid" }, items.map((d) => createCard(d))));
+  main.append(el("div", { className: "editorial-strip-grid" }, items.map((d) => createAdaptiveCard(d))));
 }
 
 function initShell() {
@@ -507,6 +724,7 @@ function initShell() {
       e.preventDefault();
       state.keyword = input.value.trim();
       state.category = "全部";
+      state.lengthType = "all";
       state.page = 1;
       location.hash = "#library";
       renderView();
@@ -519,21 +737,22 @@ function renderView() {
   const main = document.getElementById("appMain");
   if (!main) return;
   main.replaceChildren();
-  document.querySelectorAll(".nav-link[data-route]").forEach((a) => {
+  document.querySelectorAll(".rail-link[data-route]").forEach((a) => {
     if (a.dataset.route === state.route) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
-  if (state.route === "calendar") renderCalendar(main);
+  if (state.route === "ranking") renderRanking(main);
+  else if (state.route === "reviews") renderReviews(main);
   else if (state.route === "collections") renderCollections(main);
   else if (state.route === "library") renderLibrary(main);
   else if (state.route === "saved") renderSaved(main);
-  else { state.route = "home"; renderHome(main); }
+  else { state.route = "discover"; renderDiscover(main); }
 }
 
 function onHash() {
   const raw = location.hash.replace(/^#/, "");
-  const valid = new Set(["home", "calendar", "collections", "library", "saved"]);
-  state.route = valid.has(raw) ? raw : "home";
+  const valid = new Set(["discover", "ranking", "reviews", "collections", "library", "saved"]);
+  state.route = valid.has(raw) ? raw : "discover";
   renderView();
   window.scrollTo({ top: 0 });
 }

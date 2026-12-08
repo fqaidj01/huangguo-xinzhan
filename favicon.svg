@@ -1,11 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs>
-    <linearGradient id="warm" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#f97316"/>
-      <stop offset="55%" stop-color="#e84c22"/>
-      <stop offset="100%" stop-color="#b91c1c"/>
-    </linearGradient>
-  </defs>
-  <rect width="64" height="64" rx="16" fill="url(#warm)"/>
-  <text x="32" y="44" text-anchor="middle" fill="#fffaf5" font-size="33" font-weight="900" font-family="PingFang SC, Microsoft YaHei, sans-serif">新</text>
+  <rect width="64" height="64" rx="14" fill="#0d352c"/>
+  <rect x="6" y="6" width="52" height="52" rx="10" fill="none" stroke="#d49a3a" stroke-width="2.5"/>
+  <circle cx="32" cy="24" r="10" fill="none" stroke="#d49a3a" stroke-width="2.2"/>
+  <text x="32" y="49" text-anchor="middle" font-family="serif" font-weight="900" font-size="22" fill="#f6f1e6">刊</text>
 </svg>
