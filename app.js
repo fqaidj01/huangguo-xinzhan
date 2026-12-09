@@ -4,7 +4,7 @@
  * - 30 秒剧荒选剧器（心情 + 篇幅实时推荐）
  * - 口碑总榜响应式数据表（sticky 表头/行头 + 容器查询堆叠卡片）
  * - 首页严格去重（shownOnHome Set 确保首页零重复剧集与封面）
- * - 12 篇深度原创长剧评频道 + 8 大场景专题榜 + 120 部多维检索片库
+ * - 16 篇深度原创长剧评频道 + 8 大场景专题榜 + 132 部多维检索片库
  * - 原生 <dialog closedby="any"> + popover="manual" Toast + 原生 <details> 手风琴
  */
 
@@ -358,7 +358,7 @@ function renderDiscover(main) {
     matcherBox.append(
       el("div", { className: "matcher-head" }, [
         el("h2", { text: "30 秒剧荒选剧器" }),
-        el("p", { text: "点选当下心情与篇幅，实时从 120 部片库精准匹配" })
+        el("p", { text: "点选当下心情与篇幅，实时从 132 部片库精准匹配" })
       ]),
       el("div", { className: "matcher-chips" }, moods.map(([val, label]) =>
         el("button", {
@@ -407,7 +407,7 @@ function renderDiscover(main) {
             el("img", { src: lead.cover, alt: `《${lead.title}》头版艺术封面`, loading: "eager" })
           ]),
           el("div", {}, [
-            el("span", { className: "kicker", text: `本期封面头版 · 全库 120 部真实严选` }),
+            el("span", { className: "kicker", text: `本期封面头版 · 全库 132 部真实严选` }),
             el("h1", { className: "story-title", text: `《${lead.title}》` }),
             el("div", { className: "pill-row" }, [
               el("span", { className: "pill is-gold", text: `★ ${lead.rating.toFixed(1)} 口碑` }),
@@ -445,12 +445,12 @@ function renderDiscover(main) {
     ])
   );
 
-  // 3. 深度原创长剧评专栏（展示 4 篇精选，全部 12 篇在 #reviews）
+  // 3. 深度原创长剧评专栏（展示 4 篇精选，全部 16 篇在 #reviews）
   main.append(
     el("section", { className: "section-block" }, [
       el("div", { className: "section-head" }, [
         el("h2", {}, ["深度原创剧评专栏", el("span", { className: "kicker", text: `共 ${REVIEWS.length} 篇长文` })]),
-        el("a", { className: "link-more", href: "#reviews", text: "阅读全部 12 篇长剧评 →" })
+        el("a", { className: "link-more", href: "#reviews", text: "阅读全部 16 篇长剧评 →" })
       ]),
       el("div", { className: "review-grid" }, REVIEWS.slice(0, 4).map((r) =>
         el("a", { className: "review-card", href: `./reviews/${r.id}.html` }, [
@@ -485,7 +485,7 @@ function renderDiscover(main) {
       el("section", { className: "section-block" }, [
         el("div", { className: "section-head" }, [
           el("h2", {}, [heading, el("span", { className: "kicker", text: "横排画报橱窗" })]),
-          el("a", { className: "link-more", href: "#library", text: "进入 120 部全库筛选 →" })
+          el("a", { className: "link-more", href: "#library", text: "进入 132 部全库筛选 →" })
         ]),
         el("div", { className: "editorial-strip-grid" }, picks.map((d) => createAdaptiveCard(d)))
       ])
@@ -496,7 +496,7 @@ function renderDiscover(main) {
   main.append(
     el("section", { className: "section-block" }, [
       el("div", { className: "section-head" }, [
-        el("h2", {}, ["八大场景专题片单", el("span", { className: "kicker", text: "100% 覆盖 120 部片库" })]),
+        el("h2", {}, ["八大场景专题片单", el("span", { className: "kicker", text: "100% 覆盖 132 部片库" })]),
         el("a", { className: "link-more", href: "#collections", text: "查看全部专题 →" })
       ]),
       el("div", { className: "collection-grid" }, COLLECTIONS.map((c) =>
